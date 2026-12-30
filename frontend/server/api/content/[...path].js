@@ -158,11 +158,13 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: 'Invalid content path' });
     }
 
-    // MPEG-TS lessons stay untouched in the seeded library; the browser
-    // receives the remuxed MP4 from the cache directory instead.
-    let remuxedFromTs = false;
+    // MPEG-TS videos stay untouched in the seeded library; when a remuxed
+    // MP4 exists in the cache it is served instead. This covers real .ts
+    // lessons and mislabeled .mp4/.mkv/.avi files whose bytes are MPEG-TS.
+    let remuxedFromCache = false;
     let stats = null;
-    if (path.extname(filePath).toLowerCase() === '.ts') {
+    const requestedExt = path.extname(filePath).toLowerCase();
+    if (VIDEO_EXTENSIONS.has(requestedExt)) {
       const relativeVideoPath = path.relative(courseDir, filePath).split(path.sep).join('/');
       const cachePath = resolveRemuxCachePath(actualCourseFolder, relativeVideoPath);
       if (cachePath) {
@@ -173,16 +175,17 @@ export default defineEventHandler(async (event) => {
         }
         if (stats?.isFile()) {
           filePath = cachePath;
-          remuxedFromTs = true;
+          remuxedFromCache = true;
         } else {
           stats = null;
         }
       }
-      if (!stats) {
+      if (!stats && requestedExt === '.ts') {
         console.error(`Remuxed video not found for ${relativeVideoPath}`);
         throw createError({ statusCode: 404, statusMessage: 'Remuxed video not available' });
       }
-    } else {
+    }
+    if (!stats) {
       // Get file stats (a single stat doubles as the existence check)
       try {
         stats = await fs.promises.stat(filePath);
@@ -226,9 +229,9 @@ export default defineEventHandler(async (event) => {
     // Symlink-safe containment: the lexical resolvePathInCourse guard above
     // can be defeated by a symlink component (e.g. a course containing
     // `jump -> /etc`). Re-verify the real, symlink-resolved path is still
-    // inside the course directory (or the remux cache, for .ts lessons)
+    // inside the course directory (or the remux cache, when served from it)
     // before we open it. Throws 400 on escape.
-    if (remuxedFromTs) {
+    if (remuxedFromCache) {
       assertResolvedInside(getRemuxCacheDir(), filePath);
     } else {
       assertResolvedInside(courseDir, filePath);

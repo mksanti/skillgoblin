@@ -302,24 +302,29 @@ to another BCP 47 language code (for example `pt-BR`) and optionally set
 always use their own language tag as label. The selector itself is
 language-agnostic and derives its buttons from the browser's `TextTrackList`.
 
-### MPEG-TS lessons (`.ts`)
+### MPEG-TS videos (`.ts` and mislabeled `.mp4`/`.mkv`/`.avi`)
 
 `.ts` files are only treated as video when they start with the MPEG-TS sync
 byte (`0x47`), so TypeScript source files stay downloadable materials.
-Browsers cannot play MPEG-TS directly, so the original `.ts` is never served
-or modified: SkillGoblin serves a browser-compatible MP4 from a separate
-remux cache instead.
+Browsers cannot play MPEG-TS directly, so the originals are never modified:
+SkillGoblin serves a browser-compatible MP4 from a separate remux cache.
+
+Some course exports also label MPEG-TS streams as `.mp4` (or `.mkv`/`.avi`).
+Those files stay in the library as before, but when a remuxed `.mp4` exists in
+the cache the content endpoint serves the cached file instead of the original.
+Before the cache exists, the browser still sees the unplayable original bytes.
 
 The cache mirrors the course tree under `REMUX_CACHE_DIR` (default
-`/app/data/remux`):
+`/app/data/remux`), always with an `.mp4` extension:
 
 ```
 $REMUX_CACHE_DIR/<course folder>/<lesson path>/<video>.mp4
 ```
 
 A `.ts` entry only appears in the library when its cached `.mp4` exists; run
-a rescan after adding remuxed files. Generate the cache with ffmpeg stream
-copy (no re-encode), for example:
+a rescan after adding remuxed `.ts` files. For mislabeled `.mp4`/`.mkv`/`.avi`
+files no rescan is needed once the cache MP4 exists. Generate the cache with
+ffmpeg stream copy (no re-encode), for example:
 
 ```sh
 ffmpeg -i "/courses/Curso/Módulo/Aula 1.ts" -map 0:v:0 -map 0:a:0? -c copy -movflags +faststart "/remux/Curso/Módulo/Aula 1.mp4"

@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { generateLessonsFromFolder } from '../../server/utils/courseGenerator.js';
-import { generateCourseId } from '../../server/utils/courseHelpers.js';
+import { generateCourseId, resolveRemuxCachePath } from '../../server/utils/courseHelpers.js';
 import { addVideoIds } from '../../server/utils/videoIdentity.js';
 
 // Filesystem-driven tests for the lesson generator. Each test builds a
@@ -351,5 +351,21 @@ describe('generateCourseId', () => {
 
   it('keeps names that used to collide distinct', () => {
     expect(generateCourseId('C++')).not.toBe(generateCourseId('C#'));
+  });
+});
+
+describe('resolveRemuxCachePath', () => {
+  it('maps .ts and mislabeled video extensions to the cached .mp4 path', () => {
+    expect(resolveRemuxCachePath('Curso', 'Módulo/Aula.ts', '/cache'))
+      .toBe('/cache/Curso/Módulo/Aula.mp4');
+    expect(resolveRemuxCachePath('Curso', 'Módulo/Aula.mp4', '/cache'))
+      .toBe('/cache/Curso/Módulo/Aula.mp4');
+    expect(resolveRemuxCachePath('Curso', 'Módulo/Aula.mkv', '/cache'))
+      .toBe('/cache/Curso/Módulo/Aula.mp4');
+  });
+
+  it('rejects paths without extension or escaping the cache root', () => {
+    expect(resolveRemuxCachePath('Curso', 'Módulo/Aula', '/cache')).toBeNull();
+    expect(resolveRemuxCachePath('Curso', '../fora.mp4', '/cache')).toBeNull();
   });
 });

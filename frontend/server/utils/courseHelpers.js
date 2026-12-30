@@ -33,22 +33,24 @@ export function isMpegTsFile(filePath) {
   }
 }
 
-// Remuxed MP4 cache for MPEG-TS lessons. The seeded .ts originals are never
-// modified; the browser receives the cached .mp4 with the same relative path.
+// Remuxed MP4 cache for MPEG-TS videos (real .ts files and mislabeled
+// .mp4/.mkv/.avi whose bytes are actually MPEG-TS). The seeded originals are
+// never modified; the browser receives the cached .mp4 with the same relative
+// path. Any video extension maps to <basename>.mp4 in the cache.
 export function getRemuxCacheDir() {
   return path.resolve(process.env.REMUX_CACHE_DIR || '/app/data/remux');
 }
 
 export function resolveRemuxCachePath(courseFolder, relativeVideoPath, cacheDir = getRemuxCacheDir()) {
   if (!courseFolder || !relativeVideoPath) return null;
-  if (path.extname(relativeVideoPath).toLowerCase() !== '.ts') return null;
+  const relative = String(relativeVideoPath).replace(/\\/g, '/');
+  if (!/\.[^./]+$/.test(relative)) return null;
   const root = path.resolve(cacheDir);
-  const cachedRelative = String(relativeVideoPath)
-    .replace(/\\/g, '/')
-    .replace(/\.ts$/i, '.mp4');
-  const candidate = path.resolve(root, courseFolder, cachedRelative);
-  const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
-  if (!candidate.startsWith(rootWithSep)) return null;
+  const cachedRelative = relative.replace(/\.[^./]+$/, '.mp4');
+  const courseRoot = path.resolve(root, courseFolder);
+  const candidate = path.resolve(courseRoot, cachedRelative);
+  const courseRootWithSep = courseRoot.endsWith(path.sep) ? courseRoot : courseRoot + path.sep;
+  if (!candidate.startsWith(courseRootWithSep)) return null;
   return candidate;
 }
 
