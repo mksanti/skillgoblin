@@ -13,7 +13,44 @@ export const getContentDir = () => path.resolve(
 // with a `video/mp4` content-type — see /api/content/[...path].js. The
 // inner streams need to be browser-decodable (H.264 + AAC is the safe
 // baseline); exotic codecs in any container will still fail playback.
-export const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.avi']);
+export const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.avi', '.ts']);
+
+// TypeScript sources also use the .ts extension. MPEG-TS streams always start
+// with the 0x47 sync byte, so sniff one byte before treating a .ts as video.
+export function isMpegTsFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const header = Buffer.alloc(1);
+    const bytesRead = fs.readSync(fd, header, 0, 1, 0);
+    return bytesRead === 1 && header[0] === 0x47;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* best effort */ }
+    }
+  }
+}
+
+// Remuxed MP4 cache for MPEG-TS lessons. The seeded .ts originals are never
+// modified; the browser receives the cached .mp4 with the same relative path.
+export function getRemuxCacheDir() {
+  return path.resolve(process.env.REMUX_CACHE_DIR || '/app/data/remux');
+}
+
+export function resolveRemuxCachePath(courseFolder, relativeVideoPath, cacheDir = getRemuxCacheDir()) {
+  if (!courseFolder || !relativeVideoPath) return null;
+  if (path.extname(relativeVideoPath).toLowerCase() !== '.ts') return null;
+  const root = path.resolve(cacheDir);
+  const cachedRelative = String(relativeVideoPath)
+    .replace(/\\/g, '/')
+    .replace(/\.ts$/i, '.mp4');
+  const candidate = path.resolve(root, courseFolder, cachedRelative);
+  const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+  if (!candidate.startsWith(rootWithSep)) return null;
+  return candidate;
+}
 
 // Resolve a course folder name relative to the content directory and verify
 // the result stays inside the content root. Throws on traversal attempts,

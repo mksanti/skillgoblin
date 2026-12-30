@@ -1,12 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import { getDb } from './db';
-import { resolveCourseDir, VIDEO_EXTENSIONS } from './courseHelpers';
+import { resolveCourseDir, VIDEO_EXTENSIONS, isMpegTsFile } from './courseHelpers';
 
 // Files skipped when listing downloadable course extras: real videos
 // (served by the player, not the file list), unsupported video containers,
-// and subtitle .srt files (consumed via the on-the-fly .vtt conversion).
-const SKIPPED_EXTENSIONS = new Set([...VIDEO_EXTENSIONS, '.mov', '.webm', '.flv', '.wmv', '.srt']);
+// and subtitle sidecars (.vtt served directly, .srt converted on the fly).
+// .ts is handled per file below: MPEG-TS videos are skipped, TypeScript
+// source files stay available as downloadable materials.
+const SKIPPED_EXTENSIONS = new Set(
+  [...VIDEO_EXTENSIONS].filter(ext => ext !== '.ts').concat(['.mov', '.webm', '.flv', '.wmv', '.srt', '.vtt'])
+);
 const EXCLUDED_FILES = ['thumbnail.png', 'course.json'];
 const SYSTEM_FILES_TO_IGNORE = ['.ds_store', 'thumbs.db']; // Lowercase for case-insensitive comparison
 
@@ -63,7 +67,9 @@ export async function scanCourseFiles(courseId) {
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase();
 
-        if (SKIPPED_EXTENSIONS.has(ext) || EXCLUDED_FILES.includes(entry.name.toLowerCase())) {
+        if (SKIPPED_EXTENSIONS.has(ext)
+          || (ext === '.ts' && isMpegTsFile(fullEntryPath))
+          || EXCLUDED_FILES.includes(entry.name.toLowerCase())) {
           continue;
         }
 

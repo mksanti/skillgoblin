@@ -4,7 +4,7 @@ import path from 'path';
 import { defineEventHandler, getRequestURL, createError, setResponseHeader, getRequestHeaders } from 'h3';
 import zlib from 'zlib';
 import { getDb } from '../../utils/db'; // Added for database access
-import { getContentDir, generateCourseId, resolveCourseById, resolveCourseDir, resolvePathInCourse, assertResolvedInside, VIDEO_EXTENSIONS } from '../../utils/courseHelpers';
+import { getContentDir, generateCourseId, resolveCourseById, resolveCourseDir, resolvePathInCourse, assertResolvedInside, getRemuxCacheDir, resolveRemuxCachePath, VIDEO_EXTENSIONS } from '../../utils/courseHelpers';
 import { loadThumbnail } from '../../utils/thumbnailUtils';
 import { parseSingleByteRange } from '../../utils/httpRange.js';
 import { requireAuth } from '../../utils/authz.js';
@@ -158,12 +158,37 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: 'Invalid content path' });
     }
 
-    // Get file stats (a single stat doubles as the existence check)
+    // MPEG-TS lessons stay untouched in the seeded library; the browser
+    // receives the remuxed MP4 from the cache directory instead.
+    let remuxedFromTs = false;
     let stats = null;
-    try {
-      stats = await fs.promises.stat(filePath);
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
+    if (path.extname(filePath).toLowerCase() === '.ts') {
+      const relativeVideoPath = path.relative(courseDir, filePath).split(path.sep).join('/');
+      const cachePath = resolveRemuxCachePath(actualCourseFolder, relativeVideoPath);
+      if (cachePath) {
+        try {
+          stats = await fs.promises.stat(cachePath);
+        } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
+        }
+        if (stats?.isFile()) {
+          filePath = cachePath;
+          remuxedFromTs = true;
+        } else {
+          stats = null;
+        }
+      }
+      if (!stats) {
+        console.error(`Remuxed video not found for ${relativeVideoPath}`);
+        throw createError({ statusCode: 404, statusMessage: 'Remuxed video not available' });
+      }
+    } else {
+      // Get file stats (a single stat doubles as the existence check)
+      try {
+        stats = await fs.promises.stat(filePath);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
     }
 
     // .vtt requests: if the file doesn't exist on disk but a sibling .srt does,
@@ -201,8 +226,13 @@ export default defineEventHandler(async (event) => {
     // Symlink-safe containment: the lexical resolvePathInCourse guard above
     // can be defeated by a symlink component (e.g. a course containing
     // `jump -> /etc`). Re-verify the real, symlink-resolved path is still
-    // inside the course directory before we open it. Throws 400 on escape.
-    assertResolvedInside(courseDir, filePath);
+    // inside the course directory (or the remux cache, for .ts lessons)
+    // before we open it. Throws 400 on escape.
+    if (remuxedFromTs) {
+      assertResolvedInside(getRemuxCacheDir(), filePath);
+    } else {
+      assertResolvedInside(courseDir, filePath);
+    }
 
     // Determine content type based on file extension
     let contentType = 'application/octet-stream';

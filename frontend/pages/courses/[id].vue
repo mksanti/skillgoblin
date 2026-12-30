@@ -111,9 +111,7 @@
             :src="currentVideoUrl"
             :autoplay="false"
             :current-time="currentTimeForPlayer"
-            :subtitle-src="subtitleSrc"
-            :subtitle-language="currentVideo?.subtitleLanguage || 'en'"
-            :subtitle-label="currentVideo?.subtitleLabel || currentVideo?.subtitleLanguage || 'en'"
+            :subtitles="subtitleTracks"
             @timeupdate="updateProgress"
             @ended="markAsCompleted"
             @pause="flushProgressSave"
@@ -537,19 +535,39 @@ const currentVideoUrl = computed(() => {
   return `/api/content/${courseId}${lessonPath}/${videoFile}`;
 });
 
-const subtitleSrc = computed(() => {
-  if (!currentVideo.value || !currentLesson.value) return '';
-  if (!currentVideo.value.subtitle) return '';
-  // PR-A's server emits the .vtt filename in `subtitle` (it converts the
-  // sibling .srt on demand). We just URL-encode it and return the full
-  // /api/content/... path.
+const subtitleTracks = computed(() => {
+  if (!currentVideo.value || !currentLesson.value) return [];
+  const video = currentVideo.value;
   const courseId = encodeURIComponent(route.params.id);
   const lessonFolder = currentLesson.value.folder
     ? encodeURIComponent(currentLesson.value.folder)
     : '';
-  const subtitleFilename = String(currentVideo.value.subtitle);
   const lessonPath = lessonFolder ? `/${lessonFolder}` : '';
-  return `/api/content/${courseId}${lessonPath}/${encodeURIComponent(subtitleFilename)}`;
+  // New scanner output carries every sidecar track in `subtitles`; older
+  // courses (or saved metadata) may only have the single legacy fields.
+  const rawTracks = Array.isArray(video.subtitles) && video.subtitles.length
+    ? video.subtitles
+    : video.subtitle
+      ? [{ file: video.subtitle, language: video.subtitleLanguage, label: video.subtitleLabel }]
+      : [];
+  const seen = new Set();
+  const tracks = [];
+  for (const raw of rawTracks) {
+    const filename = typeof raw === 'string' ? raw : String(raw?.file || '');
+    if (!filename) continue;
+    const language = String((typeof raw === 'object' && raw?.language) || 'en');
+    const label = String((typeof raw === 'object' && (raw?.label || raw?.language)) || language);
+    const key = `${filename}|${language}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tracks.push({
+      key,
+      src: `/api/content/${courseId}${lessonPath}/${encodeURIComponent(filename)}`,
+      language,
+      label,
+    });
+  }
+  return tracks;
 });
 
 const playlist = computed(() => course.value.lessons.flatMap(lesson =>

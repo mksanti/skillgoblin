@@ -177,7 +177,7 @@ docker compose up
 ### Adding new courses
 
 1. Create a folder under `data/content/` named after the course.
-2. Add lesson subfolders with video files.
+2. Add lesson subfolders with video files. Subfolders can be nested to any depth (for example `Trilha/Módulo/Aula/*.mp4`); every folder that directly contains videos becomes a lesson, titled by its relative path (`Trilha › Módulo › Aula`). Folders that only hold other folders are traversed without becoming lessons.
 3. The watcher picks them up automatically. You can also trigger a rescan from the admin avatar dropdown.
 
 On local disks, leave `CHOKIDAR_POLLING_INTERVAL` unset to avoid periodic file checks. Older Compose files may still explicitly set `60000`, which keeps polling enabled. Check the startup log for the active watcher mode. If an SMB, NFS, or Docker mount misses changes, set `CHOKIDAR_POLLING_INTERVAL=60000` and recreate the container. For sleeping drives, use `0` and rescan after adding courses.
@@ -239,6 +239,8 @@ data/
     │   ├── Lesson 1/
     │   │   ├── 1. video1.mp4
     │   │   ├── 2. video2.mp4
+    │   │   ├── 1. video1.vtt    # Optional subtitle sidecar (served directly)
+    │   │   ├── 1. video1_pt_BR.vtt # Language-tagged sidecar (multi-language)
     │   │   └── 1. video1.srt    # Optional subtitle sidecar (auto-converted to WebVTT)
     │   └── Lesson 2/
     │       └── 1. video1.mp4
@@ -275,19 +277,53 @@ you know your edits will be reverted on the next rescan unless you re-export.
 
 ### Subtitles
 
-Drop a sidecar `.srt` next to a video (same basename, e.g. `01-intro.mp4`
-and `01-intro.srt`). The server detects it at scan time, exposes a
-`subtitle` field on the video payload, and serves the matching `.vtt` URL
-via on-the-fly SRT-to-VTT conversion. The player lists every text track the
-browser exposes, including subtitles embedded in the video container and the
-sidecar track. Selecting a language hides every other track; selecting the
-active language again turns subtitles off. The preference is restored for the
-next lesson when a matching track is available.
+Drop sidecar subtitles next to a video using the same basename: `.vtt` files
+are served directly and `.srt` files are exposed as `.vtt` URLs and converted
+on the fly (`01-intro.mp4` + `01-intro.vtt` or `01-intro.srt`).
 
-Sidecars default to language code `en`. Set `SUBTITLE_LANGUAGE` to another
-BCP 47 language code and optionally set `SUBTITLE_LABEL` to the label you want
-shown in the player. The selector itself is language-agnostic and derives its
-buttons from the browser's `TextTrackList`.
+For multiple languages, add the language tag to the sidecar name after `.`,
+`_` or `-` — for example `Aula_pt_BR.vtt`, `Aula_en_US.vtt`,
+`Aula_es_ES.vtt`, or `01-intro.pt-BR.srt`. The tag is normalized to a BCP 47
+language code (`pt-BR`, `en-US`, `es-ES`), and every matched sidecar is
+exposed in the video's `subtitles` array. The legacy `subtitle`,
+`subtitleLanguage` and `subtitleLabel` fields keep pointing to the primary
+track (the one matching `SUBTITLE_LANGUAGE` first). A real `.vtt` wins over a
+`.srt` with the same language.
+
+The player lists every text track the browser exposes, including subtitles
+embedded in the video container and all sidecar tracks. Selecting a language
+hides every other track; selecting the active language again turns subtitles
+off. The preference is restored for the next lesson when a matching track is
+available.
+
+Untagged sidecars use language code `en` by default. Set `SUBTITLE_LANGUAGE`
+to another BCP 47 language code (for example `pt-BR`) and optionally set
+`SUBTITLE_LABEL` to the label you want shown in the player; tagged sidecars
+always use their own language tag as label. The selector itself is
+language-agnostic and derives its buttons from the browser's `TextTrackList`.
+
+### MPEG-TS lessons (`.ts`)
+
+`.ts` files are only treated as video when they start with the MPEG-TS sync
+byte (`0x47`), so TypeScript source files stay downloadable materials.
+Browsers cannot play MPEG-TS directly, so the original `.ts` is never served
+or modified: SkillGoblin serves a browser-compatible MP4 from a separate
+remux cache instead.
+
+The cache mirrors the course tree under `REMUX_CACHE_DIR` (default
+`/app/data/remux`):
+
+```
+$REMUX_CACHE_DIR/<course folder>/<lesson path>/<video>.mp4
+```
+
+A `.ts` entry only appears in the library when its cached `.mp4` exists; run
+a rescan after adding remuxed files. Generate the cache with ffmpeg stream
+copy (no re-encode), for example:
+
+```sh
+ffmpeg -i "/courses/Curso/Módulo/Aula 1.ts" -map 0:v:0 -map 0:a:0? -c copy -movflags +faststart "/remux/Curso/Módulo/Aula 1.mp4"
+```
 
 ### File monitoring
 

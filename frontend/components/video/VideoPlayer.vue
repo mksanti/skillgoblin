@@ -30,13 +30,13 @@
       >
         <source :key="src" :src="src" type="video/mp4" @error="onError">
         <track
-          v-if="subtitleSrc"
-          ref="subtitleTrack"
-          :key="subtitleSrc"
+          v-for="(track, index) in normalizedSubtitles"
+          :ref="(el) => setSubtitleTrackEl(el, index)"
+          :key="track.src"
           kind="subtitles"
-          :src="subtitleSrc"
-          :srclang="subtitleLanguage"
-          :label="subtitleLabel || subtitleLanguage"
+          :src="track.src"
+          :srclang="track.language"
+          :label="track.label"
         >
         Your browser does not support the video tag.
       </video>
@@ -183,16 +183,39 @@ const props = defineProps({
   src: { type: String, default: '' },
   autoplay: { type: Boolean, default: false },
   currentTime: { type: Number, default: 0 },
+  subtitles: { type: Array, default: () => [] },
   subtitleSrc: { type: String, default: '' },
   subtitleLanguage: { type: String, default: 'en' },
   subtitleLabel: { type: String, default: '' },
   placeholderText: { type: String, default: 'Select a video to start' },
 });
 
+const normalizedSubtitles = computed(() => {
+  const source = Array.isArray(props.subtitles) && props.subtitles.length
+    ? props.subtitles
+    : props.subtitleSrc
+      ? [{ src: props.subtitleSrc, language: props.subtitleLanguage, label: props.subtitleLabel || props.subtitleLanguage }]
+      : [];
+  const seen = new Set();
+  const tracks = [];
+  for (const track of source) {
+    const src = typeof track === 'string' ? track : String(track?.src || '');
+    if (!src || seen.has(src)) continue;
+    seen.add(src);
+    const language = String((typeof track === 'object' && track?.language) || 'en');
+    const label = String((typeof track === 'object' && (track?.label || track?.language)) || language);
+    tracks.push({ src, language, label });
+  }
+  return tracks;
+});
+const subtitleSignature = computed(() => normalizedSubtitles.value
+  .map(track => `${track.src}|${track.language}|${track.label}`)
+  .join('\n'));
+
 const emit = defineEmits(['timeupdate', 'ended', 'pause', 'seeked', 'loadedmetadata', 'start-from-beginning', 'toggle-wide']);
 
 const player = ref(null);
-const subtitleTrack = ref(null);
+const subtitleTrackEls = ref([]);
 const playbackRate = ref(1);
 const subtitlesEnabled = ref(false);
 const trackOptions = ref([]);
@@ -291,9 +314,16 @@ watch(player, (newPlayer) => {
 
 watch(() => props.currentTime, () => applySeek());
 
-// The authored <track> registers asynchronously. Refresh after Vue has
-// replaced the element so it can be preferred over a default embedded track.
-watch(() => props.subtitleSrc, async () => {
+function setSubtitleTrackEl(el, index) {
+  if (el) subtitleTrackEls.value[index] = el;
+  else if (subtitleTrackEls.value[index]) subtitleTrackEls.value[index] = null;
+}
+
+// The authored <track> elements register asynchronously. Refresh after Vue
+// has replaced them so the primary authored track can be preferred over a
+// default embedded track.
+watch(subtitleSignature, async () => {
+  subtitleTrackEls.value = [];
   await nextTick();
   refreshTrackOptions();
 });
@@ -459,10 +489,16 @@ async function togglePip() {
 }
 
 function authoredTrackIndex(tracks) {
-  const authored = subtitleTrack.value?.track;
-  if (!authored || !tracks) return -1;
-  for (let index = 0; index < tracks.length; index += 1) {
-    if (tracks[index] === authored) return index;
+  if (!tracks) return -1;
+  // The first authored track in DOM order (the scanner puts the configured
+  // preferred language first) is the fallback when no stored preference
+  // matches.
+  for (const el of subtitleTrackEls.value) {
+    const authored = el?.track;
+    if (!authored) continue;
+    for (let index = 0; index < tracks.length; index += 1) {
+      if (tracks[index] === authored) return index;
+    }
   }
   return -1;
 }
